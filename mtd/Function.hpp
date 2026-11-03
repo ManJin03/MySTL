@@ -6,13 +6,13 @@
 namespace mtd
 {
     template <typename FnSig>
-    class move_only_Function
+    class Function
     {
         static_assert(!std::is_same_v<FnSig,FnSig> , "invalid function signature");
     };
 
     template <typename Ret , typename... Args>
-    class move_only_Function<Ret(Args...)>
+    class Function<Ret(Args...)>
     {
         struct FuncBase
         {
@@ -52,21 +52,21 @@ namespace mtd
         std::unique_ptr<FuncBase> m_base;
 
     public:
-        move_only_Function() noexcept = default;
+        Function() noexcept = default;
 
-        move_only_Function(std::nullptr_t) noexcept : move_only_Function() {}
+        Function(std::nullptr_t) noexcept : Function() {}
 
         template <typename Func>
             requires (std::is_invocable_r_v<Ret,Func,Args...>
                       && std::is_copy_constructible_v<Func>
-                      && !std::is_same_v<std::decay_t<Func>,move_only_Function>)
-        // ReSharper disable once CppNonExplicitConvertingConstructor
-        move_only_Function(Func&& func) : m_base(
+                      && !std::is_same_v<std::decay_t<Func>,Function>)
+
+        Function(Func&& func) : m_base(
             std::make_unique<FuncImpl<std::decay_t<Func>>>(std::in_place , func)) {}
 
-        move_only_Function(const move_only_Function& other) : m_base{other.m_base ? other.m_base->clone() : nullptr} {};
+        Function(const Function& other) : m_base{other.m_base ? other.m_base->clone() : nullptr} {};
 
-        move_only_Function& operator=(const move_only_Function& other)
+        Function& operator=(const Function& other)
         {
             if (other.m_base) {
                 m_base = other.m_base->clone();
@@ -77,9 +77,9 @@ namespace mtd
             return *this;
         }
 
-        move_only_Function(move_only_Function&&) = default;
+        Function(Function&&) = default;
 
-        move_only_Function& operator=(move_only_Function&&) = default;
+        Function& operator=(Function&&) = default;
 
         explicit operator bool() const noexcept
         {
@@ -124,7 +124,7 @@ namespace mtd
                        : nullptr;
         }
 
-        void swap(move_only_Function& other) noexcept
+        void swap(Function& other) noexcept
         {
             m_base.swap(other.m_base);
         }
