@@ -9,7 +9,13 @@
 
 ## 目前实现
 
-| 文件名                                           | 内容                              |
-|--------------------------------------------------|-----------------------------------|
-| [Function](mtd/Function.hpp)                     | std::function的模拟实现           |
-| [move_only_Function](mtd/move_only_Function.hpp) | std::move_only_function的模拟实现 |
+| 文件名                                       | 内容                              |
+|----------------------------------------------|-----------------------------------|
+| [Function](mtd/Function.hpp)                 | std::function的模拟实现           |
+| [MoveOnlyFunction](mtd/MoveOnlyFunction.hpp) | std::move_only_function的模拟实现 |
+| [magic_enum](tools/magic_enum.hpp)           | 使用编译器反射获取枚举类型名称    |
+| [UniquePtr](mtd/UniquePtr.hpp)               | 独占所有权智能指针unique_ptr      |
+|                                              |                                   |
+|                                              |                                   |
+|                                              |                                   |
+|                                              |                                   |
