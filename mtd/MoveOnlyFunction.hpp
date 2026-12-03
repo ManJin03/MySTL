@@ -14,20 +14,20 @@ namespace mtd
     template <typename Ret , typename... Args>
     class MoveOnlyFunction<Ret(Args...)>
     {
-        struct FuncBase
+        struct _FuncBase
         {
             virtual Ret call(Args...) = 0;
 
-            virtual ~FuncBase() = default;
+            virtual ~_FuncBase() = default;
         };
 
         template <typename Func>
-        struct FuncImpl : FuncBase
+        struct _FuncImpl : _FuncBase
         {
             Func m_func;
 
             template <typename... CArgs>
-            explicit FuncImpl(std::in_place_t , CArgs&&... args) : m_func(std::forward<CArgs>(args)...) {}
+            explicit _FuncImpl(std::in_place_t , CArgs&&... args) : m_func(std::forward<CArgs>(args)...) {}
 
             Ret call(Args... args) override
             {
@@ -35,7 +35,7 @@ namespace mtd
             }
         };
 
-        std::unique_ptr<FuncBase> m_base;
+        std::unique_ptr<_FuncBase> m_base;
 
     public:
         MoveOnlyFunction() noexcept = default;
@@ -45,12 +45,12 @@ namespace mtd
         template <typename Func>
             requires (std::is_invocable_r_v<Ret,Func&,Args...>)
         MoveOnlyFunction(Func func)
-            : m_base(std::make_unique<FuncImpl<Func>>(std::in_place , std::move(func))) {}
+            : m_base(std::make_unique<_FuncImpl<Func>>(std::in_place , std::move(func))) {}
 
         template <typename Func , typename... CArgs>
             requires(std::constructible_from<Func,CArgs...> && std::is_invocable_r_v<Ret,Func&,Args...>)
         MoveOnlyFunction(std::in_place_type_t<Func> , CArgs&&... args)
-            : m_base(std::make_unique<FuncImpl<std::decay_t<Func>>>(std::in_place , std::forward<CArgs>(args)...)) {}
+            : m_base(std::make_unique<_FuncImpl<std::decay_t<Func>>>(std::in_place , std::forward<CArgs>(args)...)) {}
 
         MoveOnlyFunction(const MoveOnlyFunction& other) = delete;
 

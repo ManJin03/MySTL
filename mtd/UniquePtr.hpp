@@ -3,13 +3,12 @@
 //
 #pragma once
 
-#include <memory>
 #include <utility>
 
 namespace mtd
 {
     template <typename T>
-    struct DefaultDeleter
+    struct _DefaultDeleter
     {
         void operator ()(T* p) const
         {
@@ -18,7 +17,7 @@ namespace mtd
     };
 
     template <typename T>
-    struct DefaultDeleter<T[]>
+    struct _DefaultDeleter<T[]>
     {
         void operator ()(T* p) const
         {
@@ -26,14 +25,29 @@ namespace mtd
         }
     };
 
-    template <typename T , typename DT=DefaultDeleter<T>>
+    template <typename T , typename DT=_DefaultDeleter<T>>
     class UniquePtr
     {
-        T* m_p{};
-        [[no_unique_address]] DT m_deleter{};
+        T* m_p;
+        [[no_unique_address]] DT m_deleter;
 
     public:
-        UniquePtr(std::nullptr_t = nullptr) noexcept {};
+        using element_type = T;
+        using pointer = T*;
+        using deleter_type = DT;
+
+        UniquePtr (std::nullptr_t =
+        nullptr
+        )
+        noexcept
+        :
+        m_p (
+
+
+
+        nullptr
+        )
+ {};
 
         explicit UniquePtr(T* p) noexcept : m_p(p) {}
 
@@ -89,7 +103,7 @@ namespace mtd
     public:
         using UniquePtr<T,DT>::UniquePtr;
 
-        std::add_lvalue_reference_t<T> operator[](size_t i) const
+        std::add_lvalue_reference_t<T> operator[](std::size_t i) const
         {
             return this->get()[i];
         }
@@ -104,7 +118,7 @@ namespace mtd
 
     template <typename T>
         requires(std::is_unbounded_array_v<T>)
-    UniquePtr<T> MakeUnique(const size_t num)
+    UniquePtr<T> MakeUnique(const std::size_t num)
     {
         return UniquePtr<T>(new std::remove_extent_t<T>[num]);
     }
@@ -118,7 +132,7 @@ namespace mtd
 
     template <typename T>
         requires(std::is_unbounded_array_v<T>)
-    UniquePtr<T> MakeUniqueForOverwrite(const size_t num)
+    UniquePtr<T> MakeUniqueForOverwrite(const std::size_t num)
     {
         return UniquePtr<T>(new std::remove_extent_t<T>[num]);
     }

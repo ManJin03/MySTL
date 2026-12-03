@@ -14,33 +14,33 @@ namespace mtd
     template <typename Ret , typename... Args>
     class Function<Ret(Args...)>
     {
-        struct FuncBase
+        struct _FuncBase
         {
             virtual Ret call(Args...) = 0;
 
-            [[nodiscard]] virtual std::unique_ptr<FuncBase> clone() const =0;
+            [[nodiscard]] virtual std::unique_ptr<_FuncBase> clone() const =0;
 
             [[nodiscard]] virtual std::type_info const& type() const =0;
 
-            virtual ~FuncBase() = default;
+            virtual ~_FuncBase() = default;
         };
 
         template <typename Func>
-        struct FuncImpl : FuncBase
+        struct _FuncImpl : _FuncBase
         {
             Func m_func;
 
             template <typename... CArgs>
-            explicit FuncImpl(std::in_place_t , CArgs&&... args) : m_func(std::forward<CArgs>(args)...) {}
+            explicit _FuncImpl(std::in_place_t , CArgs&&... args) : m_func(std::forward<CArgs>(args)...) {}
 
             Ret call(Args... args) override
             {
                 return std::invoke(m_func , std::forward<Args>(args)...);
             }
 
-            [[nodiscard]] std::unique_ptr<FuncBase> clone() const override
+            [[nodiscard]] std::unique_ptr<_FuncBase> clone() const override
             {
-                return std::make_unique<FuncImpl>(std::in_place , m_func);
+                return std::make_unique<_FuncImpl>(std::in_place , m_func);
             }
 
             [[nodiscard]] std::type_info const& type() const override
@@ -49,7 +49,7 @@ namespace mtd
             }
         };
 
-        std::unique_ptr<FuncBase> m_base;
+        std::unique_ptr<_FuncBase> m_base;
 
     public:
         Function() noexcept = default;
@@ -62,7 +62,7 @@ namespace mtd
                       && !std::is_same_v<std::decay_t<Func>,Function>)
 
         Function(Func&& func) : m_base(
-            std::make_unique<FuncImpl<std::decay_t<Func>>>(std::in_place , func)) {}
+            std::make_unique<_FuncImpl<std::decay_t<Func>>>(std::in_place , func)) {}
 
         Function(const Function& other) : m_base{other.m_base ? other.m_base->clone() : nullptr} {};
 
@@ -112,7 +112,7 @@ namespace mtd
         Fn* target() noexcept
         {
             return m_base && typeid(Fn) == m_base->type()
-                       ? std::addressof(static_cast<FuncImpl<Fn>*>(m_base.get())->m_func)
+                       ? std::addressof(static_cast<_FuncImpl<Fn>*>(m_base.get())->m_func)
                        : nullptr;
         }
 
@@ -120,7 +120,7 @@ namespace mtd
         const Fn* target() const noexcept
         {
             return m_base && typeid(Fn) == m_base->type()
-                       ? std::addressof(static_cast<const FuncImpl<Fn>*>(m_base.get())->m_func)
+                       ? std::addressof(static_cast<const _FuncImpl<Fn>*>(m_base.get())->m_func)
                        : nullptr;
         }
 
