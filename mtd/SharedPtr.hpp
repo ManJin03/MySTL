@@ -130,6 +130,15 @@ namespace mtd
             if (m_refcount) { m_refcount->incref(); }
         }
 
+        template <typename Y>
+            requires(std::convertible_to<Y*,T*>)
+        SharedPtr(const SharedPtr<Y>& that) noexcept
+            : m_ptr(that.get()),
+              m_refcount(that.m_refcount)
+        {
+            if (m_refcount) { m_refcount->incref(); }
+        }
+
         SharedPtr(SharedPtr&& that) noexcept
             : m_ptr(std::exchange(that.m_ptr , nullptr)),
               m_refcount(std::exchange(that.m_refcount , nullptr)) {}
