@@ -99,20 +99,29 @@ namespace mtd
             requires(std::convertible_to<Y*,T*>)
         explicit SharedPtr(Y* p)
             : m_ptr(p),
-              m_refcount(new _SpCounterImpl<Y,_DefaultDeleter<Y>>(p)) {};
+              m_refcount(new _SpCounterImpl<Y,_DefaultDeleter<Y>>(p))
+        {
+            _S_setEnableSharedFromThis(m_ptr , m_refcount);
+        };
 
         template <typename Y , typename DT>
             requires(std::convertible_to<Y*,T*>)
         explicit SharedPtr(Y* p , DT deleter)
             : m_ptr(p),
-              m_refcount(new _SpCounterImpl<Y,DT>(p , std::move(deleter))) {};
+              m_refcount(new _SpCounterImpl<Y,DT>(p , std::move(deleter)))
+        {
+            _S_setEnableSharedFromThis(m_ptr , m_refcount);
+        };
 
         template <typename Y , typename DT>
         SharedPtr(UniquePtr<Y,DT>&& p)
-            : SharedPtr(p.release() , p.get_deleter()) {}
+            : SharedPtr(p.release() , p.get_deleter())
+        {
+            _S_setEnableSharedFromThis(m_ptr , m_refcount);
+        }
 
         template <typename Y>
-        friend SharedPtr<Y> _S_makeSharedFused(Y* p , _SpCounterBase* refcount) noexcept;
+        friend SharedPtr<Y> _S_makeShared(Y* p , _SpCounterBase* refcount) noexcept;
 
         SharedPtr(const SharedPtr& that) noexcept
             : m_ptr(that.get()),
@@ -131,16 +140,16 @@ namespace mtd
             : m_ptr(std::exchange(that.m_ptr , nullptr)),
               m_refcount(std::exchange(that.m_refcount , nullptr)) {}
 
-        template <typename U>
-        SharedPtr(const SharedPtr<U>& that , T* p) noexcept
+        template <typename Y>
+        SharedPtr(const SharedPtr<Y>& that , T* p) noexcept
             : m_ptr(p),
               m_refcount(that.m_refcount)
         {
             if (m_refcount) { m_refcount->incref(); }
         }
 
-        template <typename U>
-        SharedPtr(SharedPtr<U>&& that , T* p)
+        template <typename Y>
+        SharedPtr(SharedPtr<Y>&& that , T* p)
             : m_ptr(std::exchange(p , nullptr)),
               m_refcount(std::exchange(that.m_refcount , nullptr)) {}
 
@@ -293,9 +302,49 @@ namespace mtd
     };
 
     template <typename T>
-    SharedPtr<T> _S_makeSharedFused(T* p , _SpCounterBase* refcount) noexcept
+    SharedPtr<T> _S_makeShared(T* p , _SpCounterBase* refcount) noexcept
     {
         return SharedPtr<T>(p , refcount);
+    }
+
+    template <typename T>
+    class EnableSharedFromThis
+    {
+        _SpCounterBase* m_refcount;
+
+    public:
+        EnableSharedFromThis() noexcept = default;
+
+        SharedPtr<T> shared_from_this() noexcept
+        {
+            if (!m_refcount) { throw std::bad_weak_ptr(); }
+            m_refcount->incref();
+            return _S_makeShared(static_cast<T*>(this) , m_refcount);
+        }
+
+        const SharedPtr<T> shared_from_this() const noexcept
+        {
+            if (!m_refcount) { throw std::bad_weak_ptr(); }
+            m_refcount->incref();
+            return _S_makeShared(static_cast<const T*>(this) , m_refcount);
+        }
+
+        template <typename Y>
+        friend void _S_setEnableSharedFromThisCounter(EnableSharedFromThis<Y>* p , _SpCounterBase* refcount) noexcept;
+    };
+
+    template <typename T>
+    void _S_setEnableSharedFromThisCounter(EnableSharedFromThis<T>* p , _SpCounterBase* refcount) noexcept
+    {
+        p->m_refcount = refcount;
+    };
+
+    template <typename T>
+    void _S_setEnableSharedFromThis(T* p , _SpCounterBase* refcount) noexcept
+    {
+        if constexpr (std::convertible_to<T*,EnableSharedFromThis<T>*>) {
+            _S_setEnableSharedFromThisCounter(static_cast<EnableSharedFromThis<T>*>(p) , refcount);
+        }
     }
 
     template <typename T>
@@ -326,7 +375,8 @@ namespace mtd
             throw;
         }
         new(counter) Counter(object , mem , deleter);
-        return _S_makeSharedFused(object , counter);
+        _S_setEnableSharedFromThis(object , counter);
+        return _S_makeShared(object , counter);
     }
 
     template <typename T>
@@ -351,7 +401,8 @@ namespace mtd
             throw;
         }
         new(counter) Counter(object , mem , deleter);
-        return _S_makeSharedFused(object , counter);
+        _S_setEnableSharedFromThis(object , counter);
+        return _S_makeShared(object , counter);
     }
 
     template <typename T>
