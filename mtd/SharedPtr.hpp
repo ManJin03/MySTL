@@ -6,6 +6,8 @@
 
 #include "UniquePtr.hpp"
 #include <atomic>
+#include <algorithm>
+#include <memory>
 
 namespace mtd
 {
@@ -33,19 +35,42 @@ namespace mtd
         virtual ~_SpCounterBase() = default;
     };
 
-    template <typename T , typename Deleter>
+    template <typename T , typename DT>
     struct _SpCounterImpl final : _SpCounterBase
     {
         T* m_data;
-        [[no_unique_address]] Deleter m_deleter;
+        [[no_unique_address]] DT m_deleter;
         explicit _SpCounterImpl(T* p) noexcept : m_data(p) {}
 
-        explicit _SpCounterImpl(T* p , Deleter deleter) noexcept
+        explicit _SpCounterImpl(T* p , DT deleter) noexcept
             : m_data(p), m_deleter(std::move(deleter)) {}
 
         ~_SpCounterImpl() override
         {
             m_deleter(m_data);
+        }
+    };
+
+    template <typename T , typename DT>
+    struct _SpCounterFused final : _SpCounterBase
+    {
+        T* m_data;
+        void* m_mem;
+        [[no_unique_address]] DT m_deleter;
+
+        explicit _SpCounterFused(T* p , void* mem , DT deleter) noexcept
+            : m_data(p),
+              m_mem(mem),
+              m_deleter(std::move(deleter)) {}
+
+        ~_SpCounterFused() override
+        {
+            m_deleter(m_data);
+        }
+
+        void operator delete(void* mem) noexcept
+        {
+            ::operator delete(mem , std::align_val_t(std::max(alignof(T) , alignof(_SpCounterFused))));
         }
     };
 
@@ -58,29 +83,17 @@ namespace mtd
         template <typename>
         friend class SharedPtr;
 
+        SharedPtr(T* p , _SpCounterBase* refcount) noexcept
+            : m_ptr(p),
+              m_refcount(refcount) {}
+
     public:
         using element_type = T;
         using pointer = T*;
 
-        SharedPtr (std::nullptr_t =
-        nullptr
-        )
-        noexcept
-        :
-        m_ptr (
-
-
-
-        nullptr
-        )
-        ,
-        m_refcount (
-
-
-
-        nullptr
-        )
- {}
+        SharedPtr(std::nullptr_t = nullptr) noexcept
+            : m_ptr(nullptr)
+              , m_refcount(nullptr) {}
 
         template <typename Y>
             requires(std::convertible_to<Y*,T*>)
@@ -97,6 +110,9 @@ namespace mtd
         template <typename Y , typename DT>
         SharedPtr(UniquePtr<Y,DT>&& p)
             : SharedPtr(p.release() , p.get_deleter()) {}
+
+        template <typename Y>
+        friend SharedPtr<Y> _S_makeSharedFused(Y* p , _SpCounterBase* refcount) noexcept;
 
         SharedPtr(const SharedPtr& that) noexcept
             : m_ptr(that.get()),
@@ -276,10 +292,92 @@ namespace mtd
         };
     };
 
+    template <typename T>
+    SharedPtr<T> _S_makeSharedFused(T* p , _SpCounterBase* refcount) noexcept
+    {
+        return SharedPtr<T>(p , refcount);
+    }
+
+    template <typename T>
+    constexpr T round_up(T value , T align) noexcept
+    {
+        return (value + align - 1) & ~(align - 1);
+    }
+
     template <typename T , typename... Args>
+        requires(!std::is_array_v<T>)
     SharedPtr<T> MakeShared(Args&&... args)
     {
-        return SharedPtr<T>(new T(std::forward<Args>(args)...));
+        auto deleter = [] (T* p)
+        {
+            p->~T();
+        };
+        using Counter = _SpCounterFused<T,decltype(deleter)>;
+        constexpr size_t offset = round_up(sizeof(Counter) , alignof(T));
+        constexpr size_t align = std::max(alignof(Counter) , alignof(T));
+        constexpr size_t size = offset + sizeof(T);
+        void* mem = ::operator new(size , std::align_val_t(align));
+        Counter* counter = reinterpret_cast<Counter*>(mem);
+        T* object = reinterpret_cast<T*>(reinterpret_cast<char*>(counter) + offset);
+        try {
+            new(object) T(std::forward<Args>(args)...);
+        } catch (...) {
+            ::operator delete(object , std::align_val_t(align));
+            throw;
+        }
+        new(counter) Counter(object , mem , deleter);
+        return _S_makeSharedFused(object , counter);
+    }
+
+    template <typename T>
+        requires(!std::is_array_v<T>)
+    SharedPtr<T> MakeSharedForOverwrite()
+    {
+        auto deleter = [] (T* p)
+        {
+            p->~T();
+        };
+        using Counter = _SpCounterFused<T,decltype(deleter)>;
+        constexpr size_t offset = round_up(sizeof(Counter) , alignof(T));
+        constexpr size_t align = std::max(alignof(Counter) , alignof(T));
+        constexpr size_t size = offset + sizeof(T);
+        void* mem = ::operator new(size , std::align_val_t(align));
+        Counter* counter = reinterpret_cast<Counter*>(mem);
+        T* object = reinterpret_cast<T*>(reinterpret_cast<char*>(counter) + offset);
+        try {
+            new(object) T;
+        } catch (...) {
+            ::operator delete(object , std::align_val_t(align));
+            throw;
+        }
+        new(counter) Counter(object , mem , deleter);
+        return _S_makeSharedFused(object , counter);
+    }
+
+    template <typename T>
+        requires(std::is_unbounded_array_v<T>)
+    SharedPtr<T> MakeShared(size_t len)
+    {
+        std::remove_extent_t<T>* p = new std::remove_extent_t<T>[len];
+        try {
+            return SharedPtr<T>(p);
+        } catch (...) {
+            delete[] p;
+            throw;
+        }
+    }
+
+    template <typename T>
+        requires(!std::is_unbounded_array_v<T>)
+    SharedPtr<T> MakeSharedForOverwrite(size_t len)
+    {
+        std::remove_extent_t<T>* p = new std::remove_extent_t<T>[len];
+        try {
+            return SharedPtr<T>(p);
+        } catch (...) {
+            delete[] p;
+            throw;
+        }
     }
 
     template <typename T , typename U>
