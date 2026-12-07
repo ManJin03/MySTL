@@ -5,6 +5,7 @@
 
 #include "_SharedBase.hpp"
 
+#include <memory>
 
 namespace mtd
 {
@@ -53,10 +54,7 @@ namespace mtd
 
         template <typename Y , typename DT>
         SharedPtr(UniquePtr<Y,DT>&& p)
-            : SharedPtr(p.release() , p.get_deleter())
-        {
-            _S_setEnableSharedFromThis(m_ptr , m_count);
-        }
+            : SharedPtr(p.release() , p.get_deleter()) {}
 
         template <typename Y>
         friend SharedPtr<Y> _S_makeShared(Y* p , const _SharedCount& refcount) noexcept;
@@ -69,7 +67,10 @@ namespace mtd
             requires(std::convertible_to<Y*,T*>)
         SharedPtr(const SharedPtr<Y>& that) noexcept
             : m_ptr(that.get()),
-              m_count(that.m_count) {}
+              m_count(that.m_count)
+        {
+            _S_setEnableSharedFromThis(m_ptr , m_count);
+        }
 
         SharedPtr(SharedPtr&& that) noexcept
             : m_ptr(std::exchange(that.m_ptr , nullptr)),
@@ -88,10 +89,10 @@ namespace mtd
 
         template <typename Y>
         SharedPtr(SharedPtr<Y>&& that , T* p)
-            : m_ptr(std::exchange(p , nullptr)),
+            : m_ptr(p),
               m_count(std::move(that.m_count)) {}
 
-        SharedPtr operator=(const SharedPtr& that) noexcept
+        SharedPtr& operator=(const SharedPtr& that) noexcept
         {
             if (this != &that) {
                 m_ptr = that.m_ptr;
@@ -111,9 +112,9 @@ namespace mtd
 
         template <typename Y>
             requires(std::convertible_to<Y*,T*>)
-        SharedPtr operator=(const SharedPtr<Y>& that) noexcept
+        SharedPtr& operator=(const SharedPtr<Y>& that) noexcept
         {
-            if (this != &that) {
+            if (!this->owner_equal(that)) {
                 m_ptr = that.m_ptr;
                 m_count = that.m_count;
             }
@@ -124,7 +125,7 @@ namespace mtd
             requires(std::convertible_to<Y*,T*>)
         SharedPtr& operator=(SharedPtr<Y>&& that) noexcept
         {
-            if (this != &that) {
+            if (!this->owner_equal(that)) {
                 m_ptr = std::exchange(that.m_ptr , nullptr);
                 m_count = std::move(that.m_count);
             }
@@ -133,27 +134,27 @@ namespace mtd
 
         template <typename Y>
             requires(std::convertible_to<Y*,T*>)
-        SharedPtr(const WeakPtr<Y>& that) noexcept;
+        SharedPtr(const WeakPtr<Y>& that);
 
         template <typename Y>
             requires(std::convertible_to<Y*,T*>)
-        SharedPtr operator=(const WeakPtr<Y>& that) noexcept;
+        SharedPtr& operator=(const WeakPtr<Y>& that);
 
         void reset() noexcept
         {
-            _SharedCount{}.swap(m_count);
+            SharedPtr{}.swap(*this);
         }
 
         template <typename Y>
         void reset(Y* p)
         {
-            _SharedCount{p}.swap(m_count);
+            SharedPtr{p}.swap(*this);
         }
 
         template <typename Y , typename Deleter>
         void reset(Y* p , Deleter deleter)
         {
-            _SharedCount{p , std::move(deleter)}.swap(m_count);
+            SharedPtr{p , std::move(deleter)}.swap(*this);
         }
 
         ~SharedPtr() {}
@@ -220,9 +221,14 @@ namespace mtd
     };
 
     template <typename T>
-    class SharedPtr<T[]> : SharedPtr<T>
+    class SharedPtr<T[]> : public SharedPtr<T>
     {
         using SharedPtr<T>::SharedPtr;
+
+        template <typename Y>
+            requires(std::convertible_to<Y*,T*>)
+        explicit SharedPtr(Y* p) : SharedPtr<T>(p , _DefaultDeleter<T[]>{}) {}
+
 
         std::add_lvalue_reference_t<T> operator[](size_t i) const noexcept
         {
@@ -287,38 +293,32 @@ namespace mtd
         template <typename Y>
         friend WeakPtr<Y> _S_makeWeak(Y* p , const _SharedCount& refcount) noexcept;
 
-        WeakPtr operator=(const WeakPtr& that) noexcept
+        WeakPtr& operator=(const WeakPtr& that) noexcept
         {
-            if (this != &that) {
-                m_ptr = that.m_ptr;
-                m_count = that.m_count;
-            }
+            m_ptr = that.m_ptr;
+            m_count = that.m_count;
             return *this;
         }
 
         WeakPtr& operator=(WeakPtr&& that) noexcept
         {
-            if (this != &that) {
-                m_ptr = std::exchange(that.m_ptr , nullptr);
-                m_count = std::move(that.m_count);
-            }
+            m_ptr = std::exchange(that.m_ptr , nullptr);
+            m_count = std::move(that.m_count);
             return *this;
         }
 
         template <typename Y>
             requires(std::convertible_to<Y*,T*>)
-        WeakPtr operator=(const WeakPtr<Y>& that) noexcept
+        WeakPtr& operator=(const WeakPtr<Y>& that) noexcept
         {
-            if (this != &that) {
-                m_ptr = that.m_ptr;
-                m_count = that.m_count;
-            }
+            m_ptr = that.m_ptr;
+            m_count = that.m_count;
             return *this;
         }
 
         template <typename Y>
             requires(std::convertible_to<Y*,T*>)
-        WeakPtr operator=(const SharedPtr<Y>& that) noexcept
+        WeakPtr& operator=(const SharedPtr<Y>& that) noexcept
         {
             m_ptr = that.m_ptr;
             m_count = that.m_count;
@@ -351,26 +351,33 @@ namespace mtd
 
         explicit operator bool() const noexcept
         {
-            return m_ptr != nullptr;
+            return !m_count.is_bad_weak();
         }
 
-        SharedPtr<T> lock() const
+        SharedPtr<T> lock() const noexcept
         {
+            if (m_count.is_bad_weak()) {
+                return SharedPtr<T>();
+            }
             return _S_makeShared(m_ptr , m_count);
         }
     };
 
     template <typename T>
-    template <typename Y> requires (std::convertible_to<Y*,T*>)
-    SharedPtr<T>::SharedPtr(const WeakPtr<Y>& that) noexcept
+    template <typename Y>
+        requires(std::convertible_to<Y*,T*>)
+    SharedPtr<T>::SharedPtr(const WeakPtr<Y>& that)
         : m_ptr(that.m_ptr),
           m_count(that.m_count) {}
 
     template <typename T>
-    template <typename Y> requires (std::convertible_to<Y*,T*>)
-    SharedPtr<T> SharedPtr<T>::operator=(const WeakPtr<Y>& that) noexcept
+    template <typename Y>
+        requires(std::convertible_to<Y*,T*>)
+    SharedPtr<T>& SharedPtr<T>::operator=(const WeakPtr<Y>& that)
     {
-        return that.lock();
+        m_ptr = that.m_ptr;
+        m_count = that.m_count;
+        return *this;
     }
 
     template <typename T>
@@ -395,12 +402,17 @@ namespace mtd
             return m_weak.lock();
         }
 
-        SharedPtr<T> shared_from_this() const
+        SharedPtr<const T> shared_from_this() const
         {
             if (!m_weak) {
                 throw std::bad_weak_ptr();
             }
             return m_weak.lock();
+        }
+
+        WeakPtr<T> weak_from_this() const
+        {
+            return m_weak;
         }
 
         template <typename Y>
@@ -440,7 +452,7 @@ namespace mtd
         try {
             new(object) T(std::forward<Args>(args)...);
         } catch (...) {
-            ::operator delete(object , static_cast<std::align_val_t>(align));
+            ::operator delete(mem , static_cast<std::align_val_t>(align));
             throw;
         }
         new(counterbase) Counter(object , deleter);
@@ -469,7 +481,7 @@ namespace mtd
         try {
             new(object) T;
         } catch (...) {
-            ::operator delete(object , static_cast<std::align_val_t>(align));
+            ::operator delete(mem , static_cast<std::align_val_t>(align));
             throw;
         }
         new(counterbase) Counter(object , mem , deleter);
@@ -493,7 +505,7 @@ namespace mtd
     }
 
     template <typename T>
-        requires(!std::is_unbounded_array_v<T>)
+        requires(std::is_unbounded_array_v<T>)
     SharedPtr<T> MakeSharedForOverwrite(size_t len)
     {
         std::remove_extent_t<T>* p = new std::remove_extent_t<T>[len];
