@@ -5,6 +5,7 @@
 #include "UniquePtr.hpp"
 #include <algorithm>
 #include <atomic>
+#include <memory>
 
 namespace mtd
 {
@@ -12,6 +13,7 @@ namespace mtd
     {
     private:
         std::atomic<int> m_shared_count;
+        std::atomic<int> m_weak_count;
 
         static void check(const int num) noexcept
         {
@@ -22,7 +24,7 @@ namespace mtd
 
     public:
         explicit _SpCounterBase() noexcept
-            : m_shared_count(1) {}
+            : m_shared_count(1), m_weak_count(1) {}
 
         _SpCounterBase(_SpCounterBase&&) = delete;
 
@@ -31,10 +33,34 @@ namespace mtd
             check(m_shared_count.fetch_add(1 , std::memory_order_relaxed));
         }
 
+        void add_ref_lock()
+        {
+            int count = m_shared_count.load(std::memory_order_relaxed);
+            do {
+                if (count == 0) {
+                    throw std::bad_weak_ptr();
+                }
+            } while (!m_shared_count.compare_exchange_strong(count , count + 1));
+        }
+
         void release() noexcept
         {
             if (m_shared_count.fetch_sub(1 , std::memory_order_relaxed) == 1) {
                 dispose();
+                release_weak();
+            }
+        }
+
+        void add_weak_ref()
+        {
+            if (m_weak_count.fetch_add(1 , std::memory_order_relaxed) == -1) {
+                throw std::bad_weak_ptr();
+            }
+        }
+
+        void release_weak() noexcept
+        {
+            if (m_weak_count.fetch_sub(1 , std::memory_order::relaxed) == 1) {
                 distory();
             }
         }
@@ -85,13 +111,16 @@ namespace mtd
 
         void operator delete(void* mem) noexcept
         {
-            ::operator delete(mem , std::align_val_t(std::max(alignof(T) , alignof(_SpCounterFused))));
+            ::operator delete(mem , static_cast<std::align_val_t>(std::max(alignof(T) , alignof(_SpCounterFused))));
         }
     };
+
+    class _WeakCount;
 
     class _SharedCount
     {
         _SpCounterBase* m_refcount;
+        friend class _WeakCount;
 
     public:
         _SharedCount() noexcept : m_refcount(nullptr) {}
@@ -113,7 +142,7 @@ namespace mtd
         _SharedCount(_SharedCount&& that) noexcept
             : m_refcount(std::exchange(that.m_refcount , nullptr)) {}
 
-        _SharedCount operator=(const _SharedCount& that) noexcept
+        _SharedCount& operator=(const _SharedCount& that) noexcept
         {
             if (this != &that) {
                 if (m_refcount) { m_refcount->release(); }
@@ -131,6 +160,10 @@ namespace mtd
             }
             return *this;
         }
+
+        _SharedCount& operator=(const _WeakCount& that);
+
+        _SharedCount(const _WeakCount& that);
 
         operator bool() const noexcept
         {
@@ -173,4 +206,92 @@ namespace mtd
             if (m_refcount) { m_refcount->release(); }
         }
     };
+
+    class _WeakCount
+    {
+        _SpCounterBase* m_refcount;
+
+        friend class _SharedCount;
+
+    public:
+        _WeakCount() noexcept : m_refcount(nullptr) {}
+
+
+        _WeakCount(const _WeakCount& that) noexcept
+            : m_refcount(that.m_refcount)
+        {
+            if (m_refcount) { m_refcount->add_weak_ref(); }
+        }
+
+        _WeakCount(const _SharedCount& that) noexcept
+            : m_refcount(that.m_refcount)
+        {
+            if (m_refcount) { m_refcount->add_weak_ref(); }
+        }
+
+        _WeakCount(_WeakCount&& that) noexcept
+            : m_refcount(std::exchange(that.m_refcount , nullptr)) {}
+
+        _WeakCount operator=(const _WeakCount& that) noexcept
+        {
+            if (this != &that) {
+                if (m_refcount) { m_refcount->release_weak(); }
+                m_refcount = that.m_refcount;
+                if (m_refcount) { m_refcount->add_weak_ref(); }
+            }
+            return *this;
+        }
+
+        _WeakCount operator=(const _SharedCount& that) noexcept
+        {
+            if (m_refcount) { m_refcount->release_weak(); }
+            m_refcount = that.m_refcount;
+            if (m_refcount) { m_refcount->add_weak_ref(); }
+            return *this;
+        }
+
+        _WeakCount& operator=(_WeakCount&& that) noexcept
+        {
+            if (this != &that) {
+                if (m_refcount) { m_refcount->release_weak(); }
+                m_refcount = std::exchange(that.m_refcount , nullptr);
+            }
+            return *this;
+        }
+
+        operator bool() const noexcept
+        {
+            return m_refcount != nullptr;
+        }
+
+        void swap(_WeakCount& that) noexcept
+        {
+            std::swap(m_refcount , that.m_refcount);
+        }
+
+        void set(_SpCounterBase* ptr) noexcept
+        {
+            if (m_refcount) { m_refcount->release_weak(); }
+            m_refcount = ptr;
+        }
+
+        ~_WeakCount()
+        {
+            if (m_refcount) { m_refcount->release_weak(); }
+        }
+    };
+
+    inline _SharedCount::_SharedCount(const _WeakCount& that)
+        : m_refcount(that.m_refcount)
+    {
+        if (m_refcount) { m_refcount->add_ref_lock(); }
+    }
+
+    inline _SharedCount& _SharedCount::operator=(const _WeakCount& that)
+    {
+        if (m_refcount) { m_refcount->release(); }
+        m_refcount = that.m_refcount;
+        if (m_refcount) { m_refcount->add_ref_lock(); }
+        return *this;
+    }
 }

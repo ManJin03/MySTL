@@ -5,10 +5,12 @@
 
 #include "_SharedBase.hpp"
 
-#include <memory>
 
 namespace mtd
 {
+    template <typename>
+    class WeakPtr;
+
     template <typename T>
     class SharedPtr
     {
@@ -17,6 +19,8 @@ namespace mtd
 
         template <typename>
         friend class SharedPtr;
+        template <typename>
+        friend class WeakPtr;
 
         SharedPtr(T* p , const _SharedCount& refcount) noexcept
             : m_ptr(p),
@@ -127,6 +131,14 @@ namespace mtd
             return *this;
         }
 
+        template <typename Y>
+            requires(std::convertible_to<Y*,T*>)
+        SharedPtr(const WeakPtr<Y>& that) noexcept;
+
+        template <typename Y>
+            requires(std::convertible_to<Y*,T*>)
+        SharedPtr operator=(const WeakPtr<Y>& that) noexcept;
+
         void reset() noexcept
         {
             _SharedCount{}.swap(m_count);
@@ -186,7 +198,6 @@ namespace mtd
             m_count.swap(that.m_count);
         }
 
-
         [[nodiscard]] T* get() const noexcept
         {
             return m_ptr;
@@ -226,41 +237,181 @@ namespace mtd
     }
 
     template <typename T>
+    class WeakPtr
+    {
+        T* m_ptr;
+        _WeakCount m_count;
+
+        template <typename>
+        friend class WeakPtr;
+        template <typename>
+        friend class SharedPtr;
+
+        WeakPtr(T* p , const _SharedCount& count) noexcept
+            : m_ptr(p),
+              m_count(count) {}
+
+    public:
+        using element_type = T;
+        using pointer = T*;
+
+        WeakPtr(std::nullptr_t = nullptr) noexcept
+            : m_ptr(nullptr) {}
+
+        WeakPtr(const WeakPtr& that) noexcept
+            : m_ptr(that.m_ptr),
+              m_count(that.m_count) {}
+
+        template <typename Y>
+            requires(std::convertible_to<Y*,T*>)
+        WeakPtr(const WeakPtr<Y>& that) noexcept
+            : m_ptr(that.m_ptr),
+              m_count(that.m_count) {}
+
+        WeakPtr(WeakPtr&& that) noexcept
+            : m_ptr(std::exchange(that.m_ptr , nullptr)),
+              m_count(std::move(that.m_count)) {}
+
+        template <typename Y>
+            requires(std::convertible_to<Y*,T*>)
+        WeakPtr(WeakPtr<Y>&& that) noexcept
+            : m_ptr(std::exchange(that.m_ptr , nullptr)),
+              m_count(std::move(that.m_count)) {}
+
+        template <typename Y>
+            requires(std::convertible_to<Y*,T*>)
+        WeakPtr(const SharedPtr<Y>& that) noexcept
+            : m_ptr(that.m_ptr),
+              m_count(that.m_count) {}
+
+        template <typename Y>
+        friend WeakPtr<Y> _S_makeWeak(Y* p , const _SharedCount& refcount) noexcept;
+
+        WeakPtr operator=(const WeakPtr& that) noexcept
+        {
+            if (this != &that) {
+                m_ptr = that.m_ptr;
+                m_count = that.m_count;
+            }
+            return *this;
+        }
+
+        WeakPtr& operator=(WeakPtr&& that) noexcept
+        {
+            if (this != &that) {
+                m_ptr = std::exchange(that.m_ptr , nullptr);
+                m_count = std::move(that.m_count);
+            }
+            return *this;
+        }
+
+        template <typename Y>
+            requires(std::convertible_to<Y*,T*>)
+        WeakPtr operator=(const WeakPtr<Y>& that) noexcept
+        {
+            if (this != &that) {
+                m_ptr = that.m_ptr;
+                m_count = that.m_count;
+            }
+            return *this;
+        }
+
+        template <typename Y>
+            requires(std::convertible_to<Y*,T*>)
+        WeakPtr operator=(const SharedPtr<Y>& that) noexcept
+        {
+            m_ptr = that.m_ptr;
+            m_count = that.m_count;
+            return *this;
+        }
+
+        template <typename Y>
+            requires(std::convertible_to<Y*,T*>)
+        WeakPtr& operator=(WeakPtr<Y>&& that) noexcept
+        {
+            if (this != &that) {
+                m_ptr = std::exchange(that.m_ptr , nullptr);
+                m_count = std::move(that.m_count);
+            }
+            return *this;
+        }
+
+        void reset() noexcept
+        {
+            _WeakCount{}.swap(m_count);
+        }
+
+        ~WeakPtr() {}
+
+        void swap(WeakPtr& that) noexcept
+        {
+            std::swap(m_ptr , that.m_ptr);
+            m_count.swap(that.m_count);
+        }
+
+        explicit operator bool() const noexcept
+        {
+            return m_ptr != nullptr;
+        }
+
+        SharedPtr<T> lock() const
+        {
+            return _S_makeShared(m_ptr , m_count);
+        }
+    };
+
+    template <typename T>
+    template <typename Y> requires (std::convertible_to<Y*,T*>)
+    SharedPtr<T>::SharedPtr(const WeakPtr<Y>& that) noexcept
+        : m_ptr(that.m_ptr),
+          m_count(that.m_count) {}
+
+    template <typename T>
+    template <typename Y> requires (std::convertible_to<Y*,T*>)
+    SharedPtr<T> SharedPtr<T>::operator=(const WeakPtr<Y>& that) noexcept
+    {
+        return that.lock();
+    }
+
+    template <typename T>
+    WeakPtr<T> _S_makeWeak(T* p , const _SharedCount& refcount) noexcept
+    {
+        return WeakPtr<T>(p , refcount);
+    }
+
+    template <typename T>
     class EnableSharedFromThis
     {
-        _SharedCount m_refcount;
+        WeakPtr<T> m_weak;
 
     public:
         EnableSharedFromThis() noexcept = default;
 
-        SharedPtr<T> shared_from_this() noexcept
+        SharedPtr<T> shared_from_this()
         {
-            if (!m_refcount) { throw std::bad_weak_ptr(); }
-            return _S_makeShared(static_cast<T*>(this) , m_refcount);
+            if (!m_weak) {
+                throw std::bad_weak_ptr();
+            }
+            return m_weak.lock();
         }
 
-        const SharedPtr<T> shared_from_this() const noexcept
+        SharedPtr<T> shared_from_this() const
         {
-            if (!m_refcount) { throw std::bad_weak_ptr(); }
-            return _S_makeShared(static_cast<const T*>(this) , m_refcount);
+            if (!m_weak) {
+                throw std::bad_weak_ptr();
+            }
+            return m_weak.lock();
         }
 
         template <typename Y>
-        friend void _S_setEnableSharedFromThisCounter(EnableSharedFromThis<Y>* p ,
-                                                      const _SharedCount& refcount) noexcept;
-    };
-
-    template <typename T>
-    void _S_setEnableSharedFromThisCounter(EnableSharedFromThis<T>* p , const _SharedCount& refcount) noexcept
-    {
-        p->m_refcount = refcount;
+        friend void _S_setEnableSharedFromThis(Y* p , const _SharedCount& refcount) noexcept;
     };
 
     template <typename T>
     void _S_setEnableSharedFromThis(T* p , const _SharedCount& refcount) noexcept
     {
         if constexpr (std::convertible_to<T*,EnableSharedFromThis<T>*>) {
-            _S_setEnableSharedFromThisCounter(static_cast<EnableSharedFromThis<T>*>(p) , refcount);
+            static_cast<EnableSharedFromThis<T>*>(p)->m_weak = _S_makeWeak(p , refcount);
         }
     }
 
@@ -282,13 +433,14 @@ namespace mtd
         constexpr size_t offset = round_up(sizeof(Counter) , alignof(T));
         constexpr size_t align = std::max(alignof(Counter) , alignof(T));
         constexpr size_t size = offset + sizeof(T);
-        void* mem = ::operator new(size , std::align_val_t(align));
+        void* mem = operator new(size , static_cast<std::align_val_t>(align));
+        // ReSharper disable once CppReinterpretCastFromVoidPtr
         Counter* counterbase = reinterpret_cast<Counter*>(mem);
         T* object = reinterpret_cast<T*>(reinterpret_cast<char*>(counterbase) + offset);
         try {
             new(object) T(std::forward<Args>(args)...);
         } catch (...) {
-            ::operator delete(object , std::align_val_t(align));
+            ::operator delete(object , static_cast<std::align_val_t>(align));
             throw;
         }
         new(counterbase) Counter(object , deleter);
@@ -310,13 +462,14 @@ namespace mtd
         constexpr size_t offset = round_up(sizeof(Counter) , alignof(T));
         constexpr size_t align = std::max(alignof(Counter) , alignof(T));
         constexpr size_t size = offset + sizeof(T);
-        void* mem = ::operator new(size , std::align_val_t(align));
+        void* mem = ::operator new(size , static_cast<std::align_val_t>(align));
+        // ReSharper disable once CppReinterpretCastFromVoidPtr
         Counter* counterbase = reinterpret_cast<Counter*>(mem);
         T* object = reinterpret_cast<T*>(reinterpret_cast<char*>(counterbase) + offset);
         try {
             new(object) T;
         } catch (...) {
-            ::operator delete(object , std::align_val_t(align));
+            ::operator delete(object , static_cast<std::align_val_t>(align));
             throw;
         }
         new(counterbase) Counter(object , mem , deleter);
