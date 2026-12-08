@@ -402,7 +402,7 @@ namespace mtd
             return m_weak.lock();
         }
 
-        SharedPtr<const T> shared_from_this() const
+        const SharedPtr<T> shared_from_this() const
         {
             if (!m_weak) {
                 throw std::bad_weak_ptr();
