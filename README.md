@@ -16,6 +16,7 @@
 | [magic_enum](tools/magic_enum.hpp)           | 使用编译器反射获取枚举类型名称    |
 | [UniquePtr](mtd/UniquePtr.hpp)               | 独占所有权智能指针unique_ptr      |
 | [SharedPtr](mtd/SharedPtr.hpp)               | 共享所有权shared_ptr与weak_ptr    |
-|                                              |                                   |
+| [Array](mtd/Array.hpp)                       | 固定大小数组Array                 |
+| [Vector](mtd/Vector.hpp)                     | 动态数组vector                    |
 |                                              |                                   |
 |                                              |                                   |
