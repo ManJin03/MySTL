@@ -4,6 +4,7 @@
 test
 # test code
 main
+main.cpp
 # Prerequisites
 *.d
 
